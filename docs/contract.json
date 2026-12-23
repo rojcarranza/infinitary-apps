@@ -161695,6 +161695,12 @@
                       "reproduce",
                       "plan"
                     ]
+                  },
+                  "markers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [
@@ -163395,6 +163401,12 @@
                   },
                   "until": {
                     "type": "number"
+                  },
+                  "marker": {
+                    "type": "string"
+                  },
+                  "marker_prefix": {
+                    "type": "string"
                   }
                 }
               }
