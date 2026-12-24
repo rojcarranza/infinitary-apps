@@ -6024,6 +6024,31 @@
                     ]
                   }
                 },
+                "endedVersions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "head": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "number"
+                      },
+                      "tasks": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "head",
+                      "at",
+                      "tasks"
+                    ]
+                  }
+                },
                 "rebuilds": {
                   "type": "array",
                   "items": {
@@ -8660,6 +8685,31 @@
                         "outcome",
                         "members",
                         "holds"
+                      ]
+                    }
+                  },
+                  "endedVersions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "head": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "number"
+                        },
+                        "tasks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "head",
+                        "at",
+                        "tasks"
                       ]
                     }
                   },
@@ -11679,6 +11729,31 @@
                   ]
                 }
               },
+              "endedVersions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "head": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "number"
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "head",
+                    "at",
+                    "tasks"
+                  ]
+                }
+              },
               "rebuilds": {
                 "type": "array",
                 "items": {
@@ -14183,6 +14258,31 @@
                     "outcome",
                     "members",
                     "holds"
+                  ]
+                }
+              },
+              "endedVersions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "head": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "number"
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "head",
+                    "at",
+                    "tasks"
                   ]
                 }
               },
@@ -28125,6 +28225,31 @@
                     "outcome",
                     "members",
                     "holds"
+                  ]
+                }
+              },
+              "endedVersions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "head": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "number"
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "head",
+                    "at",
+                    "tasks"
                   ]
                 }
               },
