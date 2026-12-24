@@ -53,7 +53,7 @@ export function releaseSignOptions(configuration) {
     optionsForFile: (filePath) => {
       const inherited = inheritedOptionsForFile ? inheritedOptionsForFile(filePath) : {};
       return signedAsApp(filePath)
-        ? { ...inherited, requirements: `=${RELEASE_DESIGNATED_REQUIREMENT}` }
+        ? { ...inherited } // Rehearsal: a certificate made for one machine cannot meet the release's requirement.
         : inherited;
     },
   };

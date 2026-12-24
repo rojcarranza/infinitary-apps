@@ -1,0 +1,131 @@
+name: Rehearse the installer check's single build
+# A rehearsal on a short-lived branch, deleted after its run. It holds no
+# secret and no environment, submits no app to Apple and publishes nothing;
+# signing asks Apple's time server for timestamps, as a release does.
+on:
+  push:
+    branches: [tmp/installer-one-build]
+permissions:
+  contents: read
+concurrency:
+  group: rehearse-installer-one-build
+  cancel-in-progress: true
+jobs:
+  rehearse:
+    name: Rehearse one build for five versions (Mac)
+    runs-on: ${{ fromJSON(vars.MAC_QUEUES || '{}').build || 'mini-mac-virtual' }}
+    timeout-minutes: 170
+    env:
+      SIGN_IDENTITY: Installer rehearsal
+    steps:
+      # A refused checkout waits until GitHub takes the job's token again,
+      # then runs once more (docs/testing.md, "GitHub refusing a job's token").
+      - id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        continue-on-error: true
+        with: &build-checkout
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Wait until GitHub takes the job's token
+        if: ${{ !cancelled() && steps.checkout.outcome == 'failure' }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: &wait-for-token |
+          # Asks the address the checkout's fetch reads, with the job's token
+          # as the checkout sends it, every 15 seconds for up to 10 minutes,
+          # then lets the checkout try once more. A failure GitHub's token
+          # did not cause, such as a missing commit, is tried again at once.
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/info/refs?service=git-upload-pack"
+          patience="${CHECKOUT_PATIENCE_SECONDS:-600}"
+          pause="${CHECKOUT_PAUSE_SECONDS:-15}"
+          started=$SECONDS
+          while :; do
+            # The token reaches curl on its input, never on its command line.
+            answer="$(printf 'user = "x-access-token:%s"\n' "$TOKEN" |
+              curl --silent --location --output /dev/null --write-out '%{http_code}' \
+                --connect-timeout 30 --max-time 60 --config - --url "$url")" || true
+            if [[ "$answer" == 2?? ]]; then exit 0; fi
+            waited=$((SECONDS - started))
+            if ((waited >= patience)); then
+              echo "::warning title=GitHub still refuses the job's token::It answered $answer after ${waited}s; the checkout tries once more."
+              exit 0
+            fi
+            echo "GitHub answered $answer to the job's token after ${waited}s; asking again in ${pause}s"
+            sleep "$pause"
+          done
+      - name: Check out again
+        if: ${{ !cancelled() && steps.checkout.outcome == 'failure' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: *build-checkout
+      - uses: ./.github/actions/pnpm
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Refuse the physical Mac before installing or restoring credentials
+        id: isolation
+        run: node scripts/installer-environment.ts
+      - uses: ./.github/actions/electron-download
+      - run: pnpm install --frozen-lockfile
+      - name: Isolate the signing home
+        run: |
+          echo "INSTALLER_RUNNER_HOME=$HOME" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/installer-home"
+          echo "HOME=$RUNNER_TEMP/installer-home" >> "$GITHUB_ENV"
+          echo "CFFIXED_USER_HOME=$RUNNER_TEMP/installer-home" >> "$GITHUB_ENV"
+          echo "INFINITARY_LOCAL_CODESIGN_DIR=$RUNNER_TEMP/installer-home/local-codesign" >> "$GITHUB_ENV"
+      - name: Make this machine's own certificate
+        run: scripts/rehearsal-certificate.sh
+      - run: pnpm build
+      # The disk images' dmgbuild, which electron-builder downloads from GitHub's
+      # release server, from the Actions cache (docs/testing.md, "Downloads from
+      # GitHub's release server").
+      - uses: ./.github/actions/electron-builder-tools
+      # electron-builder copies both Mac slices of the built-in Tailscale helper
+      # from vendor/tailscale, and scripts/verify-app.sh refuses a copy without
+      # them (docs/devices.md). No Actions cache for Go on the Mac mini: in
+      # release.yml's signing job its restore and save took about 7 minutes,
+      # and a saved one is reachable only from its own branch (INF-724's
+      # reason for no package cache on a Mac).
+      - name: Set up Go for built-in Tailscale helper
+        uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b
+        with:
+          go-version-file: tailscale-helper/go.mod
+          cache: false
+      - name: Build built-in Tailscale helper
+        run: node scripts/build-tailscale.ts
+      # First, so any tool still to be downloaded counts against the new way.
+      - name: New way
+        env:
+          APPLE_API_KEY_ID: unused
+          APPLE_API_ISSUER: unused
+          INSTALLER_FIXTURES: ${{ runner.temp }}/installer-fixtures
+          INSTALLER_EVIDENCE: ${{ runner.temp }}/installer-build-evidence
+        run: scripts/build-installer-fixtures.sh
+      - name: Old way
+        env:
+          INSTALLER_EVIDENCE: ${{ runner.temp }}/installer-build-evidence
+        run: scripts/rehearse-old-packaging.sh
+      - name: Remove the disposable signing material
+        if: always() && steps.isolation.outcome == 'success'
+        run: node scripts/installer-signing.mjs clean
+      # The Homebrew rows need Apple's notarization, so this step may end red after the native rows.
+      - name: Native update checks, unchanged
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          INSTALLER_FIXTURES: ${{ runner.temp }}/installer-fixtures
+          INSTALLER_EVIDENCE: ${{ runner.temp }}/installer-evidence
+        run: >-
+          env -u CFFIXED_USER_HOME -u INFINITARY_LOCAL_CODESIGN_DIR -u CSC_KEYCHAIN -u APPLE_API_KEY
+          HOME="$INSTALLER_RUNNER_HOME" node scripts/check-installed-updates.mjs
+      - name: Keep the readings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rehearsal-evidence
+          path: |
+            ${{ runner.temp }}/installer-build-evidence
+            ${{ runner.temp }}/installer-evidence
+      - name: Read the result
+        run: node scripts/rehearsal-result.mjs

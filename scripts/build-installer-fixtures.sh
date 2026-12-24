@@ -23,11 +23,11 @@ finish() {
   local VERSION="$1" OUTPUT="$2"
   local APP="$OUTPUT/mac-universal/Infinitary.app"
   local SUBMIT="$OUTPUT/notarize.zip"
-  scripts/verify-app.sh "$APP" --signed
+  scripts/verify-app.sh "$APP"
+  codesign --verify --deep --strict "$APP"
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$SUBMIT"
-  node scripts/installer-notarize.ts "$SUBMIT" "$APP" "$INSTALLER_EVIDENCE/notarization/$VERSION-app.json"
+  # Rehearsal: nothing goes to Apple.
   rm "$SUBMIT"
-  scripts/verify-app.sh "$APP" --signed --gatekeeper
   local ZIP="$INSTALLER_FIXTURES/Infinitary-$VERSION-universal.zip"
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   if [[ "$VERSION" == "$FIRST_ALPHA" || "$VERSION" == "$FIRST_STABLE" ]]; then
@@ -36,8 +36,6 @@ finish() {
     local DMG="$INSTALLER_FIXTURES/Infinitary-$VERSION-mac-universal.dmg"
     mv "$OUTPUT/dmg/Infinitary-$VERSION-mac-universal.dmg" "$DMG"
     codesign --force --sign "$SIGN_IDENTITY" --keychain "$CSC_KEYCHAIN" --timestamp "$DMG"
-    node scripts/installer-notarize.ts "$DMG" "$DMG" "$INSTALLER_EVIDENCE/notarization/$VERSION-dmg.json"
-    scripts/verify-mac-dmg.sh "$DMG" "$ZIP" "$VERSION"
   fi
   rm -rf "$OUTPUT"
 }
@@ -48,10 +46,13 @@ FINISHED_VERSIONS=()
 trap 'for pid in ${FINISHING[@]+"${FINISHING[@]}"}; do kill "$pid" 2>/dev/null || true; done' EXIT
 PACKAGES="$RUNNER_TEMP/installer-packages"
 rm -rf "$PACKAGES"
-pnpm exec electron-builder --mac dir --universal --publish never -c.mac.notarize=false \
+SECONDS=0
+pnpm exec electron-builder --mac dir --universal --publish never -c.mac.notarize=false -c.mac.identity="$SIGN_IDENTITY" -c.mac.hardenedRuntime=false \
   -c.mac.sign=./scripts/installer-copies.ts \
   -c.extraMetadata.version="$FIRST_ALPHA" -c.mac.bundleShortVersion="${FIRST_ALPHA%%-*}" \
   -c.mac.bundleVersion="${FIRST_ALPHA%%-*}" -c.directories.output="$PACKAGES/$FIRST_ALPHA"
+echo "$SECONDS" > "$INSTALLER_EVIDENCE/new-seconds"
+df -k "$RUNNER_TEMP" | tee "$INSTALLER_EVIDENCE/disk-five-copies.txt"
 for VERSION in $VERSIONS; do
   # Each finishing's lines carry its version, since they interleave with the others'.
   (finish "$VERSION" "$PACKAGES/$VERSION" 2>&1 | sed -u "s/^/[$VERSION] /"; exit "${PIPESTATUS[0]}") &
