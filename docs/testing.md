@@ -873,13 +873,15 @@ Repo rule: this is how this repository's crewmates work, and no app behavior rea
 Why: the change already passed its code checks before it was approved, and a local heavy run waits in the heavy-run line behind other tasks' runs; in one day four rebuilds waited 30 to 40 minutes there and the batch formed without them.
 Why the gate names the runs it stands in for: crewmates who had read this section still queued the three rounds and a Mac run on top of its focused tests, since the rules that ask for those named no exception.
 Why the base decides: on `main` the branch check runs the typecheck and the tests the change reaches, while on a batch or practice version it runs only its install and `pnpm check` and skips every other step ("A pushed branch").
-The focused tests are `pnpm test` on the test files of the files whose merge clashed, and on the test files that changed on either side of that clash; a clash in a journey, phone or generated file runs the check that owns it ("What a task branch requests") or regenerates the file with its script.
-Run them directly, since a local `pnpm test` takes its own place in the line ("A local heavy run's place").
+The focused tests are only the tests of the clashing files, never every test either change edited: a test file that clashed, and the test files of a source file that clashed; a clash in a journey, phone or generated file runs the check that owns it ("What a task branch requests") or regenerates the file with its script.
+Run them together as `pnpm test --focused <test files>`: on a branch built on a batch's or practice version, up to `FOCUSED_FILES` (8) test files named by path start at once beside the heavy-run line, on one worker.
+Any other `--focused` run says why and takes its place in the line as `pnpm test` does ("A local heavy run's place").
+The line cannot see such a run coming, so the limit keeps it small: on the Mac mini one file peaked at 2.8 to 3 GiB, a browser file at 3.9 GiB and eight files of `src/core/batches` at 4.4 GiB.
 Then push, read the branch checks and declare the repair; the batch's own checks run everything else beside the other changes.
 When the resolution edits anything beyond the clashing files, or the repair carries a fix for the change's own failing check, the code checks prove that too before the repair is declared: the branch check's own on a branch rebuilt on `main`, and on a branch rebuilt on a batch's or practice version, whose branch check runs `pnpm check` but skips the typecheck, a plain `ci.yml` request on the branch (`docs/forge.md`, "Verification workflow requests"), which runs the typecheck and the full lint on GitHub but not the size headroom.
 Make that request only once the branch check has ended: both runs share `ci.yml`'s concurrency group for the branch, so the request cancels a branch check still running, and a push made while the request runs cancels the request.
 The trade: on `main` a break that the resolution brings in shows in the branch check, after the push, and costs one more push; on a batch or practice version one that no focused test covers shows only in the batch, so a hold of the batch becomes more likely than with the full gate.
-A held batch's fix and the send-back of a change take the same gate ("A held batch's repair"): the focused tests run directly on the test files of the files the fix or send-back edits, then the push and the branch checks, and the batch's rebuild runs everything else.
+A held batch's fix and the send-back of a change take the same gate ("A held batch's repair"): `pnpm test --focused` on the test files of the files the fix or send-back edits, then the push and the branch checks, and the batch's rebuild runs everything else.
 Neither runs a heavy run that waits in the line; INF-16147's repair waited 66.0 minutes and INF-16234's 101.3 minutes in it while the batch stayed held.
 
 ## A local heavy run's place
@@ -888,6 +890,7 @@ Run a check directly only when you know before launch that the whole invocation 
 Reserve for installs, cold or large typechecks, builds, browser suites and other commands that chain or select those steps, even when a check uses just one process.
 `pnpm check:changed`, `pnpm test:repeats`, `pnpm typecheck`, `pnpm build` and a local `pnpm test` each take their own place in the line, sized to what they will run (below), so a wrapper's declaration around them adds nothing.
 Run local Vitest files with `pnpm test <files>` rather than `pnpm exec vitest run`: `pnpm test` asks the line before Vitest starts and loads no Vitest config just to ask.
+Only a conflict repair's or a held batch fix's few tests start beside the line: `pnpm test --focused <files>` (`focusedRun` in `scripts/vitest-run.ts`) starts them at once on a branch built on a batch's or practice version, read as `pnpm check:changed` reads its base ("A conflict repair's gate").
 Installs keep their wrappers.
 A rebase alone does not make a check light, carry journey proof or waive test repeats; a conflict repair owes no repeats ("A conflict repair's gate").
 
@@ -936,6 +939,7 @@ Local repo checks ask for at most 4 processors (INF-9271 part 1, the captain's `
   On a computer whose line gives one run less, such as an 8 GiB one, it asks that most instead (`oneRunMostMib`, below), and `pnpm test` says so.
   `unit-repeats --run` asks once for all rounds, sized to its widest round, and passes its hold to each Vitest round (`unitRepeatsNeeds`): 4 GiB for Vitest's own process and the esbuild service its Vite servers share, and for each worker 1 GiB for one file and 1 GiB more for each doubling of the files it runs, at most 5.5 GiB, in whole 256 MiB steps.
   That follows what such runs measured on the Mac mini as the line counts it, leaning to the high end: 4.2 to 7.1 GiB for one file on one worker, 7.5 to 9.8 GiB for 7 to 19 files on two and 9.6 to 15.1 GiB for 30 to 323 files on two, one selection of 30 files 9.6 and 14 GiB on two runs; a fixed 3 GiB once let other runs start beside a run five times its declaration.
+  Both sets of readings are from when `vitest.config.ts` still bundled every language's translations, which took about 3 GiB of a one-file run (`src/shared/plugins/frameFocusFeature.ts`), so a run now asks for more than it uses.
   On a computer whose line gives one run less, such as a 16 GiB one, it asks that most instead and says so (`oneRunMostMib`): installed memory less the line's margin, and on Linux no more than the lowest `memory.max` on the control groups above it, where the crew's memory ceiling holds every task program; the line refuses a larger declaration as one that could never start.
 - In CI, with `BORROWED_PLACE`, or in a shell with no line, lane and worker counts are unchanged.
   The run prints the line's facts while it waits and says when it is admitted.
@@ -948,6 +952,7 @@ Where the shell has no line, the run says so and starts at once, asking nothing 
 The shell has no line when the command is not on its PATH, the shell has no task channel, or the app gives the task no line, as an app older than the line does.
 
 `tests/heavy-run-place.test.ts` drives a journey run, `check:changed` scopes (`none`, `typecheck`, `full`), a local `vitest run`, a self-placing run whose work is its hold's program, a self-placing run and a direct `vitest run` holding none of their sizing's memory while they wait, `pnpm test` holding no Vitest while it waits, a run killed while it holds its place, a self-placed run cancelled through `infinitary-load-axi cancel` and one that lets its place go itself, nested runs riding a hold, a wrapped `check:changed` saying it takes its own place, and each way a shell has no line starting at once, through the real task channel and line (`tests/helpers/heavyRunLine.ts`, `tests/helpers/noLoadLine.ts`).
+`tests/focused-tests-run.test.ts` drives `pnpm test --focused` the same way: on a branch built on a practice version it runs while the line admits nothing, and on one that left `main` it waits there.
 `tests/choosing-turn.test.ts` runs every order of asks and ends up to a small bound, kills programs that hold a turn, and starts the real `test:repeats` script against that line while both turns are taken.
 `tests/heavy-run-place-phone.test.ts` drives the phone gate the same way; the gate needs a Mac, so that file is on the Mac lane's list ("Tests that need a Mac").
 
