@@ -16,6 +16,56 @@ extension PhoneJourney {
     func testSettingsPages() async throws {
         try await launchFresh()
         try await join()
+        app.terminate()
+        app.launchArguments = app.launchArguments.filter { !["-AppleLanguages", "(en)", "-AppleLocale", "en_US"].contains($0) }
+            + ["-AppleLanguages", "(ar)", "-AppleLocale", "ar"]
+        try await launchPhoneApp(app)
+        XCTAssertTrue(settingsButton.waitForPresence(timeout: 20), app.debugDescription)
+        _ = try await home("home-update", body: homeUpdateFixture(tasks: 1, checkedAgo: 3 * 3600))
+        tapOnPhone(settingsButton, repeatDiscarded: false)
+        let usage = app.buttons["phone-settings-usage"], computer = app.buttons["phone-settings-computer"]
+        XCTAssertTrue(usage.waitForPresence(timeout: 20), app.debugDescription)
+        try await still(usage)
+        picture("ar-settings-list")
+        print("ARABIC-TREE list \(app.debugDescription)")
+        for name in ["usage", "intelligence", "automation"] {
+            tapOnPhone(app.buttons["phone-settings-\(name)"], repeatDiscarded: false)
+            let back = app.buttons["phone-settings-back"]
+            XCTAssertTrue(back.waitForPresence(timeout: 10), app.debugDescription)
+            try await still(back)
+            picture("ar-\(name)")
+            print("ARABIC-TREE \(name) \(app.debugDescription)")
+            app.swipeUp(velocity: .slow)
+            try await still(back)
+            picture("ar-\(name)-lower")
+            tapOnPhone(back, repeatDiscarded: false)
+            XCTAssertTrue(back.waitForAbsence(timeout: 10), app.debugDescription)
+        }
+        tapOnPhone(computer, repeatDiscarded: false)
+        let toggle = app.switches["tailscale-toggle"]
+        XCTAssertTrue(toggle.waitForPresence(timeout: 20), app.debugDescription)
+        for _ in 0..<4 where !toggle.isHittable { app.swipeUp(velocity: .slow) }
+        toggleOnPhone(toggle)
+        XCTAssertEqual(waitForPhonePredicate(NSPredicate(format: "value == '1'"), object: toggle, timeout: 10), .completed, app.debugDescription)
+        app.swipeUp(velocity: .slow)
+        try await still(toggle)
+        try await appearances("ar-computer", showing: toggle)
+        print("ARABIC-TREE computer \(app.debugDescription)")
+        tapOnPhone(app.buttons["phone-settings-back"], repeatDiscarded: false)
+        showThisPhoneSide()
+        tapOnPhone(app.buttons["phone-settings-about"], repeatDiscarded: false)
+        let store = app.links["app-store"].firstMatch
+        XCTAssertTrue(store.waitForPresence(timeout: 10), app.debugDescription)
+        try await still(store)
+        picture("ar-about")
+        print("ARABIC-TREE about \(app.debugDescription)")
+    }
+
+    private func still(_ element: XCUIElement) async throws { waitForSteadyTarget(element) }
+
+    func settingsPagesInEnglish() async throws {
+        try await launchFresh()
+        try await join()
         let start = try await home("settings-state", method: "GET")
         let rules = try XCTUnwrap(start["rules"] as? [String: [String: Any]])
         let morning = try XCTUnwrap(rules["morning"]?["id"] as? String), weekly = try XCTUnwrap(rules["weekly"]?["id"] as? String)
