@@ -274,6 +274,9 @@ jobs:
       - run: pnpm typecheck
         if: ${{ steps.base.outputs.batch == '' }}
       - run: pnpm check
+      # An install only warns when a phone generator refuses its sources; this
+      # fails with the generator's words, and writes nothing when it succeeded.
+      - run: node scripts/phone-files.ts --if-none
       # The catalog, Keyboard page and docs site languages checks again, on
       # the branch merged onto main's current version, as the batch will
       # read them, so a language main gained after the branch left it fails
