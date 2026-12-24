@@ -12,9 +12,12 @@ import {
   readAndroidPartTimes,
 } from "./android-test-plan.ts";
 import { androidSource, androidWordsFile, androidWordsReach } from "./android-words.ts";
+import { isPhoneFile, phoneChange, writtenPhoneFiles } from "./phone-files.ts";
 
 /**
- * The Android check's chooser (docs/testing.md, "The Android check on request"), plain Node with no install.
+ * The Android check's chooser (docs/testing.md, "The Android check on request"). The phone's generated files are not
+ * committed, so a choice that reads them writes both versions' first (scripts/phone-files.ts), which needs the
+ * project's packages installed.
  *
  *   node scripts/affected-android.ts --base <ref> [--affected] [--parts "<part> ..."]   (android.yml's request job)
  *     Chooses the emulator journey parts, every part unless --affected or --parts narrows them, and deals each
@@ -35,6 +38,20 @@ function leftAt(base: string): string | undefined {
   }
 }
 
+/** A change's paths, and the phone files whose written text it changes, with the trees those are compared in. */
+interface Change { paths: string[]; phone?: ReturnType<typeof phoneChange> }
+
+/** `paths` with the phone files that differ since `from` in place of any the two versions hold in git. */
+function withPhoneFiles(from: string, paths: readonly string[]): Change | undefined {
+  try {
+    const phone = phoneChange(process.cwd(), from);
+    return { paths: [...paths.filter((path) => !isPhoneFile(path)), ...phone.paths], phone };
+  } catch (error) {
+    console.error(`Could not write the phone files to compare: ${String(error)}`);
+    return undefined;
+  }
+}
+
 /** Every path the change touches since where it left base, a rename counted at both ends; undefined when unreadable. */
 function changedSince(from: string | undefined): string[] | undefined {
   if (from === undefined) return undefined;
@@ -49,14 +66,15 @@ function changedSince(from: string | undefined): string[] | undefined {
  * The parts each changed words file reaches (scripts/android-words.ts), read from the checked-out head; a file whose
  * change cannot be placed is left out and keeps its own reach.
  */
-function wordsReached(from: string, paths: readonly string[]): Map<string, string[]> {
+function wordsReached(from: string, change: Change): Map<string, string[]> {
   const placed = new Map<string, string[]>();
-  const changed = paths.filter(androidWordsFile);
+  const changed = change.paths.filter(androidWordsFile);
   if (changed.length === 0) return placed;
   const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return undefined; } };
   const sources = new Map<string, string>();
   try {
-    for (const path of git("ls-files", "-z", "--", "android/").split("\0").filter(androidSource)) {
+    const held = git("ls-files", "-z", "--", "android/").split("\0");
+    for (const path of new Set([...held, ...writtenPhoneFiles(process.cwd())].filter(androidSource))) {
       const text = read(path);
       if (text !== undefined) sources.set(path, text);
     }
@@ -65,7 +83,8 @@ function wordsReached(from: string, paths: readonly string[]): Map<string, strin
   }
   for (const path of changed) {
     let diff: string | undefined;
-    try { diff = git("diff", "-U0", "--no-renames", from, "HEAD", "--", path); } catch { /* It keeps its own reach. */ }
+    const [before, after] = isPhoneFile(path) && change.phone ? [change.phone.before, change.phone.after] : [from, "HEAD"];
+    try { diff = git("diff", "-U0", "--no-renames", before, after, "--", path); } catch { /* It keeps its own reach. */ }
     const reach = androidWordsReach(diff, read(path), sources, path);
     if (reach) placed.set(path, reach);
   }
@@ -103,7 +122,12 @@ function main(): void {
   });
   if (!values.base) throw new Error("usage: node scripts/affected-android.ts --base <ref> [--batch | --affected | --parts <names>]");
   if (values.batch) {
-    const paths = changedSince(leftAt(values.base));
+    const from = leftAt(values.base);
+    const held = changedSince(from);
+    // Writing both versions' phone files takes minutes, and can only add a reason to run.
+    const paths = held === undefined || batchRunsAndroid(held.filter((path) => !isPhoneFile(path)))
+      ? held?.filter((path) => !isPhoneFile(path))
+      : withPhoneFiles(from!, held)?.paths;
     const runs = batchRunsAndroid(paths);
     output([`android=${runs}`], [
       paths === undefined
@@ -121,8 +145,9 @@ function main(): void {
     summary.push(`The request names ${parts.join(", ")}.`);
   } else if (values.affected) {
     const from = leftAt(values.base);
-    const paths = changedSince(from);
-    const reach = journeyReach(paths, ANDROID_PARTS, from && paths ? wordsReached(from, paths) : undefined);
+    const held = changedSince(from);
+    const change = from && held ? withPhoneFiles(from, held) : undefined;
+    const reach = journeyReach(change?.paths, ANDROID_PARTS, from && change ? wordsReached(from, change) : undefined);
     parts = reach.parts;
     summary.push(parts.length ? `The change reaches ${parts.join(", ")}.` : "The change reaches no journey part.", ...reach.why);
   } else {
