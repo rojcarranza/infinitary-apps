@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type BatchMember, type BatchRecord, EMPTY_BATCH_RECORD } from "@shared/batches";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { seedDelivery } from "../../../tests/helpers/taskDelivery";
 import { keptBatchVersions, withBatchVersions } from "../batches/branchVersions";
@@ -46,8 +46,8 @@ import { declareMergeRepair } from "./mergeAuthorization";
  */
 
 // Integration budget (docs/test-cohorts.md): real git, one lineage read per
-// case and up to 120 cases in one test, so the budget is the whole sweep's.
-vi.setConfig({ testTimeout: 200_000 });
+// case and 15 cases to a test, one test per approved base.
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 // This file chains real git and is not about the utility-QoS clamp, so what
 // the product spawns runs at this run's own priority (tests/helpers/unclampedQos.ts).
@@ -195,20 +195,25 @@ function project() {
     const first = at(base, "own.ts");
     return { first, head: at(first, "own2.ts") };
   };
+  // Bases that differ only in what the record says share one approved change, so each of its
+  // repairs is made once (`repaired`).
+  const onBatch = ownOn(batch);
+  const onEarly = ownOn(early);
+  const onLeft = ownOn(at(start, "batch.ts"));
   const own = {
     main: ownOn(start),
-    batch: ownOn(batch),
-    stale: ownOn(batch),
+    batch: onBatch,
+    stale: onBatch,
     part: ownOn(part),
-    fix: ownOn(batch),
-    earlier: ownOn(batch),
-    run: ownOn(early),
-    left: ownOn(at(start, "batch.ts")),
-    merged: ownOn(batch),
-    closed: ownOn(early),
-    stopped: ownOn(batch),
-    moved: ownOn(batch),
-    "closed-left": ownOn(at(start, "batch.ts")),
+    fix: onBatch,
+    earlier: onBatch,
+    run: onEarly,
+    left: onLeft,
+    merged: onBatch,
+    closed: onEarly,
+    stopped: onBatch,
+    moved: onBatch,
+    "closed-left": onLeft,
     "merged-own": ownOn(withOwn),
   };
   return {
@@ -225,6 +230,7 @@ function project() {
     mergedBases,
     withOwn,
     own,
+    repairs: new Map<string, string>(),
   };
 }
 
@@ -236,14 +242,19 @@ function repaired(
   onto: string,
   repair: Repair,
 ) {
-  const { repo } = facts;
+  const { repo, repairs } = facts;
+  const key = `${approved.head} ${onto} ${repair}`;
+  const made = repairs.get(key);
+  if (made) return made;
   run(repo, "checkout", "--detach", onto);
   if (repair !== "drop") run(repo, "cherry-pick", approved.first);
   run(repo, "cherry-pick", approved.head);
   if (repair === "extra") commit(repo, "extra.md", "notes\n");
   if (repair === "touch-other") commit(repo, "other.ts", "export const other = 2;\n");
   if (repair === "edit-own") commit(repo, "own.ts", "export const own = 2;\n");
-  return run(repo, "rev-parse", "HEAD");
+  const head = run(repo, "rev-parse", "HEAD");
+  repairs.set(key, head);
+  return head;
 }
 
 const member = (taskId: string, head: string, commit = head) => ({
@@ -535,17 +546,22 @@ function subsets(paths: readonly string[]): string[][] {
   );
 }
 
+let facts: Project;
+beforeAll(() => {
+  facts = project();
+});
+
 describe.each<[string, readonly Base[]]>([
   ["the default branch, another task's version or an open batch", BASES],
   ["a batch that has since ended", ENDED],
 ])("a repair declared none, read from the approved version's own base on %s", (_where, bases) => {
-  it("is accepted exactly when every path the two changes do not share is declared, in every bounded case", async () => {
-    const facts = project();
-    const declarations = subsets(PATHS);
-    const wrong: string[] = [];
-    let accepted = 0;
-    let cases = 0;
-    for (const base of bases) {
+  it.each(bases)(
+    "is accepted exactly when every path the two changes do not share is declared, in every bounded case: %s",
+    async (base) => {
+      const declarations = subsets(PATHS);
+      const wrong: string[] = [];
+      let accepted = 0;
+      let cases = 0;
       const tasks = new TaskService({ db: openInMemoryDatabase(), now: () => 1_000, strict: true });
       const part = seedTask(tasks, {
         id: "part",
@@ -613,16 +629,16 @@ describe.each<[string, readonly Base[]]>([
             if (got) accepted++;
             if (got !== expected) {
               wrong.push(
-                `${base} base, ${newBase} new base, ${repair}, declared [${declared.join(", ")}]: expected ${expected ? "accepted" : "refused"}, got ${answer.text}`,
+                `${newBase} new base, ${repair}, declared [${declared.join(", ")}]: expected ${expected ? "accepted" : "refused"}, got ${answer.text}`,
               );
             }
           }
         }
       }
-    }
-    expect(cases).toBe(bases.length * NEW_BASES.length * Object.keys(REPAIRS).length);
-    // The good outcome happens: every pure replay and own-file edit, declared with no path, among them.
-    expect(accepted).toBeGreaterThan(0);
-    expect(wrong.slice(0, 5)).toEqual([]);
-  });
+      expect(cases).toBe(NEW_BASES.length * Object.keys(REPAIRS).length);
+      // The good outcome happens: every pure replay and own-file edit, declared with no path, among them.
+      expect(accepted).toBeGreaterThan(0);
+      expect(wrong.slice(0, 5)).toEqual([]);
+    },
+  );
 });
