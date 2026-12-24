@@ -1,12 +1,21 @@
 import { PlacedWorkScores } from "../routing/placedWork";
 import { CostLimitStore } from "../storage/costLimitStore";
 import type { AppDatabase } from "../storage/db";
+import { DecisionStore } from "../storage/decisionStore";
 import { WARM_TABLE_COLUMNS, type WarmableTable } from "../storage/queryIndexes";
 import { savedWorkPage } from "../storage/savedWork";
+import { TaskEventStore } from "../storage/taskEventStore";
 import { registerTaskSearch, selectClosedTasks, selectTasks } from "../storage/taskSelection";
 import { RECORDED_USAGE_NAMES, UsageStore } from "../storage/usageStore";
 import { usageWrapped } from "../storage/usageWrapped";
-import type { RecordAnswer, RecordChild, RecordParent, RecordRead } from "./protocol";
+import type {
+  MergeQuestionAnswer,
+  MergeQuestionInput,
+  RecordAnswer,
+  RecordChild,
+  RecordParent,
+  RecordRead,
+} from "./protocol";
 
 /** Owns the reader's scoring state and one committed work snapshot per incoming batch. */
 export class RecordReadEngine {
@@ -15,12 +24,16 @@ export class RecordReadEngine {
   private readonly observations = new Map<string, string>();
   private readonly usage: UsageStore;
   private readonly costLimits: CostLimitStore;
+  private readonly ledger: DecisionStore;
+  private readonly events: TaskEventStore;
   private tookUp = false;
 
   constructor(private readonly db: AppDatabase) {
     registerTaskSearch(db);
     this.usage = new UsageStore(db, { folds: false });
     this.costLimits = new CostLimitStore(db);
+    this.ledger = new DecisionStore(db);
+    this.events = new TaskEventStore(db);
     this.scores = new PlacedWorkScores(db, {
       getAllowancePrices: () => ({ ...this.prices }),
       setAllowancePrices: (next) => {
@@ -103,6 +116,8 @@ export class RecordReadEngine {
         return this.costLimits.recent(request.input.limitUsd, request.input.since);
       case "windowUsage":
         return this.usage.windowUsage(request.input);
+      case "mergeQuestion":
+        return this.mergeQuestion(request.input);
       case "savedWork":
         return savedWorkPage(this.db, request.input.after, request.input.limit);
       case "warmTable":
@@ -113,6 +128,19 @@ export class RecordReadEngine {
           request.input.limit,
         );
     }
+  }
+
+  /** Through the stores the question itself reads with, so both touch the same pages. */
+  private mergeQuestion({ tasks, runKey, kinds }: MergeQuestionInput): MergeQuestionAnswer {
+    let rows = 0;
+    for (const { taskId, targets } of tasks) {
+      for (const target of targets) if (this.ledger.merge(taskId, target)) rows++;
+      const started = this.events.newestWithObject(taskId, "note", runKey);
+      rows += started.length;
+      if (started.length === 0 && this.events.firstRunNote(taskId)) rows++;
+      rows += this.events.listOfKinds(taskId, kinds).length;
+    }
+    return { rows };
   }
 }
 
