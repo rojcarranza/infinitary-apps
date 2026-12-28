@@ -1,4 +1,4 @@
-import { type Card, onStage } from "@shared/cards";
+import { type Card, type CardPressInput, onStage } from "@shared/cards";
 import type { RestartLock } from "@shared/channels/secrets";
 import { type CardIntent, cardEvidence, foldCards } from "@shared/intents";
 import type { PanelCardEmit, StoreValue } from "@shared/personal/contracts";
@@ -19,6 +19,7 @@ import { changesOff } from "../devices/viewWords";
 import { leaveCard } from "./cardActions";
 import { readCardsAgain } from "./cardsReadAgain";
 import { forgetConversationVisit } from "./conversationVisit";
+import { gotItAloneAnswers, type UnsentState, unsentInCard } from "./gotItAll";
 import { pressesSoFar } from "./presses";
 import { focusHoldsBack, heldProjectFocus } from "./projectFocus";
 import {
@@ -293,6 +294,8 @@ export type StackSlice = {
    * hides - in one move. Cards the project focus holds back stay as they are.
    */
   putEveryCardAside: () => void;
+  /** Got it on every note in `notesToGotIt`, each through its own press (issue #3258). */
+  pressEveryGotIt: (input?: CardPressInput) => Promise<void>;
   /** Brings back every card put aside that the project focus lets through (INF-4002). */
   bringBackEveryCard: () => void;
   /** The pager's arrows, going round past either end (INF-4541). */
@@ -518,6 +521,19 @@ function asideCards(s: AsideState, held: boolean): Card[] {
   const going = s.goingAsideCardIds ?? [];
   return s.cards.filter(
     (card) => card.minimized && onStage(card) && !going.includes(card.id) && holds(card) === held,
+  );
+}
+
+/**
+ * The notes Got it on every note presses now (issue #3258): on the stage or
+ * put aside, within the project focus, with nothing unsent in this window.
+ */
+export function notesToGotIt(
+  s: AsideState & UnsentState & Pick<ShellState, "heldBackCardIds" | "records">,
+): Card[] {
+  const waiting = stackOf(s).filter((entry): entry is Card => !isHeldEntry(entry));
+  return [...waiting, ...cardsPutAside(s)].filter(
+    (card) => gotItAloneAnswers(card) && !unsentInCard(s, card.id),
   );
 }
 
@@ -1045,6 +1061,12 @@ export function stackSlice(set: ShellSet, get: ShellGet): StackSlice {
         // What the owner holds now, a refused request's card back included.
         return readCardsAgain(get).catch(() => {});
       });
+    },
+    pressEveryGotIt: async (input) => {
+      const s = get();
+      if (changesOff(s.thisMac)) return;
+      // Judged at the press, not from the count drawn before it.
+      await Promise.all(notesToGotIt(s).map((card) => s.pressNote(card.id, card, input)));
     },
     bringBackEveryCard: () => {
       const s = get();
